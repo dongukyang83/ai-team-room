@@ -21,3 +21,5 @@ examples
 # → 앱을 Cloudflare Pages 로 배포할 때는 이 폴더를 올리지 않습니다.
 #   소개 페이지를 Cloudflare 에서도 쓰려면 이 줄을 지우세요.
 docs
+
+README-배포.md
