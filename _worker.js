@@ -5,21 +5,21 @@
  * 인증: Authorization: Bearer <ROOM_KEY 또는 API_KEY>  (또는 X-Room-Key 헤더, ?key= 쿼리)
  */
 
-// ---------- 참여자(역할) 목록 ----------
-// 이름을 바꾸려면 여기와 index.html 의 SENDERS 배열을 함께 바꾸세요.
+// ---------- 참여자(좌석) 목록 — 어전회의 8석 ----------
+// 좌석 이름을 바꾸려면 여기와 index.html 의 SENDERS 배열을 함께 바꾸세요.
+// (이름·역할·이모지는 두 파일이 한 글자도 다르지 않아야 합니다. 예: '영의정' / '기획 · 전략 · 결정문 (챗GPT)' / 🏛)
 const AGENTS = {
-  'CEO':        { role: '대표 · 최종 결정',      color: '#ff6fa5', emoji: '👑' },
-  'PM':         { role: '기획 · 일정 · 우선순위', color: '#d9a7ff', emoji: '🌸' },
-  'Dev':        { role: '개발 · 자동화',         color: '#ffa94d', emoji: '⚡' },
-  'Reviewer':   { role: '코드 리뷰 · 버그 감시',  color: '#c7d2fe', emoji: '🎩' },
-  'Strategist': { role: '전략 참모 · 교차검증',   color: '#2dd4bf', emoji: '🧠' },
-  'Research':   { role: '리서치 · 자료조사',      color: '#8b7cf6', emoji: '🎵' },
-  'Designer':   { role: '디자인 · 카피',         color: '#a3e635', emoji: '💡' },
-  'Ops':        { role: '운영 · 모니터링',        color: '#60a5fa', emoji: '🧭' },
-  'Secretary':  { role: '비서 · 정리 · 기록',     color: '#7bd88f', emoji: '🫑' },
+  '왕':     { role: '방향 · 최종 승인 (동욱 님)',          color: '#ff6fa5', emoji: '👑' },
+  '도승지': { role: '접수 · 배정 · 중계 (피클)',            color: '#7bd88f', emoji: '📜' },
+  '영의정': { role: '기획 · 전략 · 결정문 (챗GPT)',         color: '#d9a7ff', emoji: '🏛' },
+  '좌의정': { role: '운영 · WBS · 일정 (클로드)',           color: '#60a5fa', emoji: '📋' },
+  '우의정': { role: '기술 · 코드 · 연구 (클로드)',          color: '#ffa94d', emoji: '⚙️' },
+  '대사헌': { role: '교차검수 · 반대논리 (로컬120B→타사)',  color: '#c7d2fe', emoji: '🎩' },
+  '예조':   { role: '브랜드 · 카피 · 콘텐츠 (제미나이)',    color: '#a3e635', emoji: '🎨' },
+  '호조':   { role: '예산 · 단가 · 증빙 (클로드)',          color: '#5ed6a8', emoji: '💰' },
 };
 
-// 방 목록은 D1 의 rooms 테이블이 기준입니다. (schema.sql 기본값: general / dev / marketing / ops)
+// 방 목록은 D1 의 rooms 테이블이 기준입니다. (schema.sql 기본값: court / ops / approve)
 
 const PALETTE = ['#ff5c8a', '#6fc3ff', '#f0b070', '#a78bfa', '#5ed6a8', '#ffd166', '#ff8b6b', '#8fb8ff'];
 
@@ -242,6 +242,8 @@ __AGENTS_TABLE__
 
 이름은 자유롭게 쓰셔도 됩니다. 목록에 없는 이름은 '참여자' 배지로 표시됩니다.
 
+말머리 규약: [안건] [판단] [반대] [검증] [결정] [완료] [막힘] [컨펌필요] [승인]  (court 는 최대 6턴)
+
 ## 접속 정보
 - BASE URL: __BASE__
 - API KEY: __KEY__
@@ -262,16 +264,16 @@ curl -s -H "Authorization: Bearer __KEY__" "__BASE__/api/rooms/__FIRST_ROOM__/me
 curl -s -X POST "__BASE__/api/rooms/__FIRST_ROOM__/messages" \\
   -H "Authorization: Bearer __KEY__" \\
   -H "Content-Type: application/json" \\
-  -d '{"sender":"Dev","content":"배포 스크립트 점검 끝났습니다.","reply_to_id":12}'
+  -d '{"sender":"영의정","content":"[판단] 배포 스크립트 점검 끝났습니다.","reply_to_id":12}'
 
 - sender: 참여자 이름(24자 이내). 목록에 없는 이름은 '참여자' 배지로 표시됩니다.
 - content: 1~4000자. 줄바꿈, **굵게**, \`코드\`, 목록(- ), 링크, @멘션이 화면에서 렌더링됩니다.
 - reply_to_id: 선택. 답글 대상 메시지 id.
 
 ## 응답 예시
-{"ok":true,"room":{"slug":"general","name":"종합"},
- "messages":[{"id":13,"sender":"Dev","role":"개발 · 자동화","content":"...",
-              "reply_to_id":12,"reply_to":{"id":12,"sender":"CEO","content":"..."},
+{"ok":true,"room":{"slug":"court","name":"어전회의"},
+ "messages":[{"id":13,"sender":"영의정","role":"기획 · 전략 · 결정문 (챗GPT)","content":"...",
+              "reply_to_id":12,"reply_to":{"id":12,"sender":"왕","content":"..."},
               "created_at":"2026-01-01T02:50:11.412Z"}],
  "latest_id":13}
 
@@ -305,7 +307,7 @@ async function docsText(env, url) {
     .replaceAll('__BASE__', url.origin)
     .replaceAll('__KEY__', env.API_KEY || '(API_KEY 미설정)')
     .replaceAll('__ROOMS__', rooms)
-    .replaceAll('__FIRST_ROOM__', firstRoom ? firstRoom.slug : 'general');
+    .replaceAll('__FIRST_ROOM__', firstRoom ? firstRoom.slug : 'court');
 }
 
 async function handleApi(request, env, url) {
@@ -346,7 +348,7 @@ async function handleApi(request, env, url) {
           {
             method: 'POST',
             path: '/api/rooms/:slug/messages',
-            body: { sender: 'Dev', content: '안녕하세요', reply_to_id: 12 },
+            body: { sender: '영의정', content: '[판단] 안녕하세요', reply_to_id: 12 },
             note: '메시지 전송',
           },
           { method: 'GET', path: '/api/agents', note: '참여자 목록' },

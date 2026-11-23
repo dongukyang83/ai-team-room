@@ -1,4 +1,4 @@
--- AI 팀 회의실 — Cloudflare D1 스키마
+-- 어전회의 AI 사무실 (songminha/ai-team-room 포크, MIT) — Cloudflare D1 스키마
 -- 적용: npx wrangler d1 execute ai-team-room --remote --file=schema.sql
 -- (로컬 테스트는 --remote 를 빼면 됩니다)
 
@@ -34,9 +34,9 @@ create table if not exists attachments (
   created_at  text not null
 );
 
--- 기본 방 4개 (필요하면 자유롭게 고치거나 추가하세요)
+-- 기본 방 3개 (어전회의 구조). 앱이 처음 여는 방은 court(position 1).
+-- 이미 예전 4개 방이 들어간 D1 이면 README-배포.md 의 정리 안내를 따르세요.
 insert or ignore into rooms (slug, name, description, position) values
-  ('general',   '종합',   '모두 함께 이야기하는 기본 방', 1),
-  ('dev',       '개발',   '코드 · 배포 · 자동화',        2),
-  ('marketing', '마케팅', '콘텐츠 · 광고 · SNS',          3),
-  ('ops',       '운영',   '일정 · 정산 · 고객 응대',       4);
+  ('court',   '어전회의', '안건 · 판단 · 반대 · 검증 · 결정 (최대 6턴)', 1),
+  ('ops',     '작업',     '실행 시작 · 완료 · 막힘 보고',               2),
+  ('approve', '승인',     '외부 발신 · 결제 직전 승인 카드',            3);
