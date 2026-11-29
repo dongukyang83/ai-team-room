@@ -11,3 +11,6 @@ node_modules/
 .DS_Store
 *.log
 __pycache__/
+
+# 올레마 생산기 결과물 (고객 자료 — 저장소에 올리지 않음)
+out/

@@ -39,4 +39,5 @@ create table if not exists attachments (
 insert or ignore into rooms (slug, name, description, position) values
   ('court',   '어전회의', '안건 · 판단 · 반대 · 검증 · 결정 (최대 6턴)', 1),
   ('ops',     '작업',     '실행 시작 · 완료 · 막힘 보고',               2),
-  ('approve', '승인',     '외부 발신 · 결제 직전 승인 카드',            3);
+  ('approve', '승인',     '외부 발신 · 결제 직전 승인 카드',            3),
+  ('deal',    '수주',     '잠재고객 · 미팅 · 견적 · 계약 · 입금 (수익화/README.md)', 4);
