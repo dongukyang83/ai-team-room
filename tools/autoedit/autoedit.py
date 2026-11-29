@@ -153,8 +153,16 @@ def transcribe(path, work):
             segs = [{"start": s.start, "end": s.end, "text": s.text.strip(),
                      "words": [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]} for s in it]
         except ImportError:
-            print("(받아쓰기 도구 없음 → 자막·강조 없이 컷만 함. 맥: pip install mlx-whisper)", file=sys.stderr)
+            print("(받아쓰기 도구 없음 → 자막·강조 없이 진행. 맥: pip install mlx-whisper)", file=sys.stderr)
             segs = []
+        except Exception as e:  # noqa: BLE001  모델 다운로드 실패 등
+            print(f"(받아쓰기 실패 → 자막 없이 진행, 다음에 다시 시도: {e})", file=sys.stderr)
+            wav.unlink(missing_ok=True)
+            return []
+    except Exception as e:  # noqa: BLE001
+        print(f"(받아쓰기 실패 → 자막 없이 진행, 다음에 다시 시도: {e})", file=sys.stderr)
+        wav.unlink(missing_ok=True)
+        return []
     wav.unlink(missing_ok=True)
     cache.write_text(json.dumps(segs, ensure_ascii=False, indent=1), encoding="utf-8")
     return segs
@@ -458,6 +466,10 @@ def cmd_watch(a):
     seen_size = {}
     while True:
         for c in client_dirs(root):
+            if (c / "brief.json").exists():  # 인스타 광고 고객 → 기획안부터 (ads.py)
+                from ads import watch_ads_client
+                watch_ads_client(c, review, seen_size, a.once, a.post)
+                continue
             done_f = c / ".autoedit_done.json"
             done = set(json.loads(done_f.read_text(encoding="utf-8"))) if done_f.exists() else set()
             for f in sorted((c / "01_원본").iterdir()):
