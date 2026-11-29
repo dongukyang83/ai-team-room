@@ -34,6 +34,15 @@ create table if not exists attachments (
   created_at  text not null
 );
 
+-- 중복 방지 키 (Idempotency-Key). 같은 방·같은 키는 한 번만 저장된다.
+create table if not exists idempotency (
+  idem_key   text not null,
+  room_slug  text not null,
+  message_id integer not null,
+  created_at text not null,
+  primary key (room_slug, idem_key)
+);
+
 -- 기본 방 3개 (어전회의 구조). 앱이 처음 여는 방은 court(position 1).
 -- 이미 예전 4개 방이 들어간 D1 이면 README-배포.md 의 정리 안내를 따르세요.
 insert or ignore into rooms (slug, name, description, position) values

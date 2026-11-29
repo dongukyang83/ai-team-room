@@ -66,7 +66,7 @@ function cfg(env) {
     maxCallsPerRun: n(env.MAX_CALLS_PER_RUN, 2), // AI 1명당 실행 1회 상한
     minChars: n(env.MIN_CHARS, 40), // 이보다 짧은 메시지는 잡담으로 보고 모델에 보내지 않음
     pauseMinutes: n(env.PAUSE_MINUTES, 60), // 모델 API 오류 시 쉬는 시간
-    reportRoom: env.REPORT_ROOM || 'general',
+    reportRoom: env.REPORT_ROOM || 'court',
     reportHour: n(env.REPORT_HOUR_KST, 9),
   };
 }
@@ -113,7 +113,7 @@ const systemPatrol = (p) =>
     '근거: 어떤 메시지(#id)·숫자로 확인했는가. 메시지로 확인할 수 없는 내용은 앞에 [미검증]을 붙인다',
     '영향: 어떤 위험이 있는가',
     '수정: 무엇을 바꾸어야 하는가 (제안만. 실행하지 않는다)',
-    '키·비밀번호·개인정보는 절대 다시 적지 않는다. 결제·삭제·배포·외부 발송은 사람의 승인이 필요하다고 표시한다.',
+    '키·비밀번호·개인정보는 절대 다시 적지 않는다. 결제·삭제·운영 배포·외부 발송·열쇠 교체·권한 변경·비용 큰 AI 작업은 왕의 [승인]이 필요하다고 표시한다. 너는 [승인]·[결정] 말머리를 쓰지 않는다.',
   ]
     .filter(Boolean)
     .join('\n');

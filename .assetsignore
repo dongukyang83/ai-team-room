@@ -26,3 +26,10 @@ README-배포.md
 
 # 원칙·지침 문서 (내부용)
 원칙-지침.md
+
+# 규칙 원본(서버가 import 해서 번들에 포함됨 — 주소로 직접 열 필요 없음)
+config.js
+# 운영 스크립트·백업·GitHub 설정
+scripts
+backups
+.github

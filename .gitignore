@@ -11,3 +11,6 @@ node_modules/
 .DS_Store
 *.log
 __pycache__/
+
+# D1 백업 파일 (메시지 원문이 들어 있음 — 저장소에 올리지 않는다)
+backups/

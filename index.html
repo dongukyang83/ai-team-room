@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d0f13">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="어전회의">
 <title>🏯 어전회의 AI 사무실</title>
 <style>
   :root{
@@ -258,16 +264,11 @@
 <script>
 (function(){
   "use strict";
+  /* 좌석 목록의 원본은 config.js — 로그인 뒤 /api/config 로 받아 채운다. 그 전엔 왕만. */
   var SENDERS = [
-    {name:'왕', emoji:'👑', role:'방향 · 최종 승인 (동욱 님)'},
-    {name:'도승지', emoji:'📜', role:'접수 · 배정 · 중계 (피클)'},
-    {name:'영의정', emoji:'🏛', role:'기획 · 전략 · 결정문 (챗GPT)'},
-    {name:'좌의정', emoji:'📋', role:'운영 · WBS · 일정 (클로드)'},
-    {name:'우의정', emoji:'⚙️', role:'기술 · 코드 · 연구 (클로드)'},
-    {name:'대사헌', emoji:'🎩', role:'교차검수 · 반대논리 (로컬120B→타사)'},
-    {name:'예조', emoji:'🎨', role:'브랜드 · 카피 · 콘텐츠 (제미나이)'},
-    {name:'호조', emoji:'💰', role:'예산 · 단가 · 증빙 (클로드)'}
+    {name:'왕', emoji:'👑', role:'방향 · 최종 승인'}
   ];
+  var CONFIG = null;
   /* 저장된 보내는 사람이 목록에 없으면 첫 번째(왕)로 되돌린다 */
   function normalizeSender(v){
     for (var i = 0; i < SENDERS.length; i++){ if (SENDERS[i].name === v) return v; }
@@ -364,9 +365,31 @@
         });
       });
   }
-  function setStatus(ok, msg){
+  var statusHoldUntil = 0;
+  function setStatus(ok, msg, holdMs){
+    // 오류 안내(예: 이 방에서 못 쓰는 말머리)는 잠시 유지해서 폴링의 '연결됨'에 덮이지 않게 한다.
+    if (ok && !holdMs && Date.now() < statusHoldUntil) return;
+    statusHoldUntil = holdMs ? Date.now() + holdMs : 0;
     elStatusDot.className = 'dot' + (ok ? '' : ' off');
     elStatusText.textContent = msg || (ok ? '연결됨' : '연결 끊김');
+  }
+
+  /* ---------- attachments (header auth → blob) ---------- */
+  var blobCache = {};
+  function attBlob(id){
+    if (!blobCache[id]){
+      blobCache[id] = fetch('/api/attachments/' + id, {headers:{'X-Room-Key': state.key}, cache:'no-store'})
+        .then(function(r){ if (!r.ok) throw new Error('att ' + r.status); return r.blob(); })
+        .then(function(b){ return URL.createObjectURL(b); })
+        .catch(function(e){ delete blobCache[id]; throw e; });
+    }
+    return blobCache[id];
+  }
+  function hydrateAttachments(){
+    var imgs = elMessages.querySelectorAll('img[data-att-img]:not([src])');
+    Array.prototype.forEach.call(imgs, function(img){
+      attBlob(img.getAttribute('data-att-img')).then(function(u){ img.src = u; }).catch(function(){ img.alt = '이미지를 불러오지 못했습니다'; });
+    });
   }
 
   /* ---------- gate ---------- */
@@ -412,7 +435,15 @@
 
   $('docsLink').addEventListener('click', function(e){
     e.preventDefault();
-    window.open('/api/docs?key=' + encodeURIComponent(state.key), '_blank');
+    // 열쇠를 주소에 싣지 않고 헤더로 받아서 새 탭에 보여준다.
+    var w = window.open('', '_blank');
+    fetch('/api/docs', {headers:{'X-Room-Key': state.key}, cache:'no-store'})
+      .then(function(r){ return r.text(); })
+      .then(function(t){
+        var url = URL.createObjectURL(new Blob([t], {type:'text/plain;charset=utf-8'}));
+        if (w) w.location.href = url; else location.href = url;
+      })
+      .catch(function(){ if (w) w.close(); setStatus(false, '안내를 불러오지 못했습니다'); });
   });
 
   /* ---------- rooms ---------- */
@@ -506,12 +537,13 @@
       out += '<div class="content">' + renderMd(m.content) + '</div>';
     }
     if (m.attachment){
-      var attUrl = esc(m.attachment.url + '?key=' + encodeURIComponent(state.key));
+      // 열쇠를 주소(?key=)에 싣지 않는다: 헤더로 받아 blob 주소로 보여준다 (hydrateAttachments).
+      var attId = parseInt(m.attachment.id, 10) || 0;
       var kb = Math.max(1, Math.round((m.attachment.size || 0) / 1024));
       if (/^image\/(png|jpeg|gif|webp)$/.test(String(m.attachment.mime_type || ''))){
-        out += '<div><a class="att-img-wrap" href="' + attUrl + '" target="_blank" rel="noopener"><img class="att-img" src="' + attUrl + '" alt="' + esc(m.attachment.filename) + '"></a></div>';
+        out += '<div><a class="att-img-wrap" href="#" data-att-open="' + attId + '"><img class="att-img" data-att-img="' + attId + '" alt="' + esc(m.attachment.filename) + '"></a></div>';
       } else {
-        out += '<div><a class="att-file" href="' + attUrl + '" download="' + esc(m.attachment.filename) + '"><span>📄</span><b>' + esc(m.attachment.filename) + '</b><span>(' + kb + 'KB)</span></a></div>';
+        out += '<div><a class="att-file" href="#" data-att-dl="' + attId + '" data-name="' + esc(m.attachment.filename) + '"><span>📄</span><b>' + esc(m.attachment.filename) + '</b><span>(' + kb + 'KB)</span></a></div>';
       }
     }
     out += '<button class="replybtn" data-reply="' + m.id + '">답글</button>' +
@@ -529,6 +561,7 @@
       prevDay = kstDay(m.created_at);
     });
     elMessages.innerHTML = html;
+    hydrateAttachments();
     scrollBottom(false);
   }
   function appendMessages(list){
@@ -543,6 +576,7 @@
     var emptyEl = elMessages.querySelector('.empty');
     if (emptyEl) emptyEl.remove();
     elMessages.insertAdjacentHTML('beforeend', html);
+    hydrateAttachments();
     state.messages = state.messages.concat(list);
     if (stick) scrollBottom(true);
   }
@@ -575,6 +609,22 @@
     });
   }
   elMessages.addEventListener('click', function(e){
+    var openA = e.target.closest('[data-att-open]');
+    if (openA){
+      e.preventDefault();
+      var w = window.open('', '_blank');
+      attBlob(openA.getAttribute('data-att-open')).then(function(u){ if (w) w.location.href = u; }).catch(function(){ if (w) w.close(); });
+      return;
+    }
+    var dlA = e.target.closest('[data-att-dl]');
+    if (dlA){
+      e.preventDefault();
+      attBlob(dlA.getAttribute('data-att-dl')).then(function(u){
+        var a = document.createElement('a'); a.href = u; a.download = dlA.getAttribute('data-name') || 'file';
+        document.body.appendChild(a); a.click(); a.remove();
+      }).catch(function(){ setStatus(false, '파일을 받지 못했습니다'); });
+      return;
+    }
     var replyBtn = e.target.closest('[data-reply]');
     if (replyBtn){
       var id = parseInt(replyBtn.getAttribute('data-reply'), 10);
@@ -687,8 +737,14 @@
     if (state.replyTo) payload.reply_to_id = state.replyTo.id;
     if (state.attachment) payload.attachment = state.attachment;
     elSend.disabled = true;
-    api('/api/rooms/' + encodeURIComponent(state.room) + '/messages', {method:'POST', body: JSON.stringify(payload)})
+    // 원칙 5: 같은 내용을 다시 보내도(전송 실패 후 재시도) 한 번만 저장되게 중복 방지 키를 붙인다.
+    var sig = state.room + '|' + state.sender + '|' + content + '|' + (state.attachment ? state.attachment.filename : '');
+    if (!state.pending || state.pending.sig !== sig){
+      state.pending = {sig: sig, key: 'web-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)};
+    }
+    api('/api/rooms/' + encodeURIComponent(state.room) + '/messages', {method:'POST', body: JSON.stringify(payload), headers:{'Idempotency-Key': state.pending.key}})
       .then(function(d){
+        state.pending = null;
         elInput.value = '';
         elInput.style.height = 'auto';
         state.replyTo = null; elReplyBar.hidden = true;
@@ -703,7 +759,7 @@
         loadRooms().catch(function(){});
       })
       .catch(function(err){
-        setStatus(false, '전송 실패 · ' + (err.message || '다시 시도'));
+        setStatus(false, '전송 실패 · ' + (err.message || '다시 시도'), 8000);
       })
       .then(function(){ elSend.disabled = false; elInput.focus(); });
   }
@@ -724,9 +780,20 @@
   });
 
   /* ---------- boot ---------- */
+  function loadConfig(){
+    return api('/api/config').then(function(d){
+      CONFIG = d;
+      if (d.seats && d.seats.length){
+        SENDERS = d.seats.map(function(x){ return {name:x.name, emoji:x.emoji, role:x.role}; });
+        state.sender = normalizeSender(state.sender);
+        renderSenders();
+      }
+    }).catch(function(){});
+  }
   function boot(){
     elGate.hidden = true;
     renderSenders();
+    loadConfig();
     loadRooms().catch(function(){ setStatus(false, '연결 끊김'); });
     loadMessages(true);
     if (state.timer) clearInterval(state.timer);
@@ -742,15 +809,20 @@
     });
   }
 
-  // URL 파라미터로 한 번에 입장: ?key=...&room=...
+  // 링크로 한 번에 입장: 주소#key=...&room=...
+  // '#' 뒤는 서버로 전송되지 않아 서버 기록에 남지 않는다. (예전 ?key= 방식은 더 이상 받지 않음)
   var params = new URLSearchParams(location.search);
-  var urlKey = params.get('key') || params.get('passcode');
-  var urlRoom = params.get('room');
+  var hash = new URLSearchParams(location.hash.replace(/^#/, ''));
+  var urlKey = hash.get('key');
+  var urlRoom = hash.get('room') || params.get('room');
   if (urlRoom) state.room = urlRoom;
-  if (urlKey){
+  var oldStyle = params.has('key') || params.has('passcode');
+  if ((urlKey || oldStyle) && history.replaceState) history.replaceState({}, '', location.pathname);
+  if (oldStyle && !urlKey){
+    openGate('주소에 ?key= 를 붙이는 방식은 보안상 막았습니다. 비밀번호를 직접 입력하세요. (링크가 필요하면 #key= 를 쓰세요)');
+  } else if (urlKey){
     tryKey(urlKey).then(function(ok){
       if (!ok) openGate('링크의 비밀번호가 맞지 않습니다.');
-      else if (history.replaceState) history.replaceState({}, '', location.pathname);
     }).catch(function(){ openGate('연결할 수 없습니다.'); });
   } else if (state.key){
     fetch('/api/rooms', {headers:{'X-Room-Key': state.key}, cache:'no-store'})
@@ -762,6 +834,10 @@
       .catch(function(){ openGate('연결할 수 없습니다.'); });
   } else {
     openGate('');
+  }
+  // 폰 홈 화면 설치(PWA)용 서비스 워커. 캐시는 하지 않는다(sw.js 참고).
+  if ('serviceWorker' in navigator){
+    window.addEventListener('load', function(){ navigator.serviceWorker.register('/sw.js').catch(function(){}); });
   }
 })();
 </script>

@@ -31,7 +31,7 @@ MAX_CALLS_PER_DAY = "40"
 MAX_CALLS_PER_RUN = "2"
 MIN_CHARS = "40"
 PAUSE_MINUTES = "60"
-REPORT_ROOM = "general"
+REPORT_ROOM = "court"
 REPORT_HOUR_KST = "9"
 
 [[kv_namespaces]]

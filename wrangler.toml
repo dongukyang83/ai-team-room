@@ -16,3 +16,14 @@ compatibility_date = "2026-11-01"
 binding = "DB"
 database_name = "ai-team-room"
 database_id = "beb1c2dc-414b-4628-91d0-2c27be4a00e2"
+
+# ---------------------------------------------------------------------------
+# (선택) 미리보기 배포용 연습 DB 분리 — 원칙 7 · README-배포.md 8-2
+# 1) npx wrangler d1 create ai-team-room-preview
+# 2) npx wrangler d1 execute ai-team-room-preview --remote --file=schema.sql
+# 3) 아래 주석을 풀고 database_id 를 1)의 결과로 바꾼다.
+#
+# [[env.preview.d1_databases]]
+# binding = "DB"
+# database_name = "ai-team-room-preview"
+# database_id = "<1)에서 나온 id>"
