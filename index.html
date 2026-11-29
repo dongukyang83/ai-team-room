@@ -508,7 +508,7 @@
     if (m.attachment){
       var attUrl = esc(m.attachment.url + '?key=' + encodeURIComponent(state.key));
       var kb = Math.max(1, Math.round((m.attachment.size || 0) / 1024));
-      if (String(m.attachment.mime_type || '').indexOf('image/') === 0){
+      if (/^image\/(png|jpeg|gif|webp)$/.test(String(m.attachment.mime_type || ''))){
         out += '<div><a class="att-img-wrap" href="' + attUrl + '" target="_blank" rel="noopener"><img class="att-img" src="' + attUrl + '" alt="' + esc(m.attachment.filename) + '"></a></div>';
       } else {
         out += '<div><a class="att-file" href="' + attUrl + '" download="' + esc(m.attachment.filename) + '"><span>📄</span><b>' + esc(m.attachment.filename) + '</b><span>(' + kb + 'KB)</span></a></div>';

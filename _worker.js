@@ -69,11 +69,46 @@ function same(a, b) {
   return r === 0;
 }
 
-function authorized(request, env, url) {
+// ---------- 누가 요청했는가 (주체 판별) ----------
+// 원칙 6: 사람과 AI 는 다른 열쇠를 쓰고, 글쓴이는 요청 본문이 아니라 "열쇠"로 정한다.
+//   - ROOM_KEY            → 왕(사람, 화면). 모든 좌석 이름과 [승인]·[결정] 사용 가능.
+//   - SEAT_KEYS (선택)     → 좌석 전용 열쇠. 그 좌석 이름으로만 쓸 수 있다.
+//                            Secret 값 예: {"도승지":"<긴 무작위값>","우의정":"<긴 무작위값>"}
+//   - API_KEY             → 공용 AI 열쇠. '왕' 이름과 [승인]·[결정] 은 쓸 수 없다.
+// ROOM_KEY 와 API_KEY 가 같은 값이면 왕을 구분할 수 없으므로 안전하게 AI 로 취급한다.
+const KING = '왕';
+const KING_ONLY_TAGS = ['[승인]', '[결정]'];
+
+function seatKeys(env) {
+  if (!env.SEAT_KEYS) return {};
+  try {
+    const obj = JSON.parse(env.SEAT_KEYS);
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch (e) {
+    console.error(JSON.stringify({ event: 'seat_keys_invalid_json' }));
+    return {};
+  }
+}
+
+function principalOf(request, env, url) {
   const key = readKey(request, url);
-  if (!key) return false;
-  const valid = [env.API_KEY, env.ROOM_KEY].filter(Boolean);
-  return valid.some((v) => same(v, key));
+  if (!key) return null;
+  if (env.ROOM_KEY && env.ROOM_KEY !== env.API_KEY && same(env.ROOM_KEY, key)) {
+    return { kind: 'king', seat: null };
+  }
+  for (const [seat, seatKey] of Object.entries(seatKeys(env))) {
+    if (seat !== KING && typeof seatKey === 'string' && seatKey.length >= 16 && same(seatKey, key)) {
+      return { kind: 'agent', seat };
+    }
+  }
+  if (env.API_KEY && same(env.API_KEY, key)) return { kind: 'agent', seat: null };
+  return null;
+}
+
+// 메시지 첫머리 말머리가 왕 전용인지 (앞 공백·굵게 표시 ** 를 벗겨서 비교)
+function startsWithKingTag(content) {
+  const head = String(content || '').trimStart().replace(/^\*+\s*/, '');
+  return KING_ONLY_TAGS.some((t) => head.startsWith(t));
 }
 
 function decorate(row) {
@@ -93,7 +128,7 @@ function decorate(row) {
     out.attachment = {
       id: row.attachment_id,
       filename: row.att_filename || 'file',
-      mime_type: row.att_mime_type || 'application/octet-stream',
+      mime_type: safeMime(row.att_mime_type),
       size: row.att_size || 0,
       url: `/api/attachments/${row.attachment_id}`,
     };
@@ -171,10 +206,48 @@ async function listMessages(env, slug, after, limit) {
   return { messages, latest };
 }
 
-async function postMessage(env, slug, payload) {
-  const sender = String(payload.sender || '').trim();
+// ---------- 첨부 형식 허용 목록 ----------
+// 원칙 4·5: 올린 사람이 적어 보낸 형식을 그대로 믿지 않는다.
+// SVG·HTML 처럼 브라우저가 스크립트를 실행할 수 있는 형식은 목록에 없으므로 "그냥 파일"로 내려준다.
+const INLINE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const DOWNLOAD_TYPES = new Set([
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/json',
+  'application/zip',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-excel',
+  'application/msword',
+  'application/x-hwp',
+  'application/haansofthwp',
+]);
+
+function safeMime(raw) {
+  const m = String(raw || '').split(';')[0].trim().toLowerCase();
+  if (m === 'image/jpg') return 'image/jpeg';
+  if (INLINE_IMAGE_TYPES.has(m) || DOWNLOAD_TYPES.has(m)) return m;
+  return 'application/octet-stream';
+}
+
+async function postMessage(env, slug, payload, who) {
+  let sender = String(payload.sender || '').trim();
   const content = String(payload.content || '').trim();
   const att = payload.attachment && typeof payload.attachment === 'object' ? payload.attachment : null;
+
+  // 원칙 6·10: 글쓴이와 왕 전용 말머리는 열쇠로 판단한다.
+  if (who && who.seat) sender = who.seat; // 좌석 전용 열쇠는 자기 좌석 이름으로 고정
+  if (!who || who.kind !== 'king') {
+    if (sender === KING) {
+      return { error: `'${KING}' 이름은 왕의 열쇠(ROOM_KEY)로만 쓸 수 있습니다.`, status: 403, code: 'king_only_sender' };
+    }
+    if (startsWithKingTag(content)) {
+      return { error: `${KING_ONLY_TAGS.join('·')} 말머리는 왕만 쓸 수 있습니다. [컨펌필요] 로 요청하세요.`, status: 403, code: 'king_only_tag' };
+    }
+  }
+
   if (!sender) return { error: 'sender 가 필요합니다.', status: 400 };
   if (!content && !att) return { error: 'content 또는 attachment 가 필요합니다.', status: 400 };
   if (content.length > 4000) return { error: 'content 는 4000자까지 가능합니다.', status: 400 };
@@ -183,7 +256,7 @@ async function postMessage(env, slug, payload) {
   let attachmentId = null;
   if (att) {
     const filename = String(att.filename || 'file').trim().slice(0, 180) || 'file';
-    const mimeType = String(att.mime_type || 'application/octet-stream').trim().slice(0, 120) || 'application/octet-stream';
+    const mimeType = safeMime(att.mime_type);
     let b64 = String(att.data_base64 || '').trim();
     const commaIdx = b64.indexOf(',');
     if (b64.startsWith('data:') && commaIdx !== -1) b64 = b64.slice(commaIdx + 1);
@@ -243,6 +316,10 @@ __AGENTS_TABLE__
 이름은 자유롭게 쓰셔도 됩니다. 목록에 없는 이름은 '참여자' 배지로 표시됩니다.
 
 말머리 규약: [안건] [판단] [반대] [검증] [결정] [완료] [막힘] [컨펌필요] [승인]  (court 는 최대 6턴)
+
+권한 규칙: [승인]·[결정] 말머리와 '왕' 이름은 왕의 열쇠(ROOM_KEY)로만 쓸 수 있습니다.
+AI 는 승인이 필요하면 [컨펌필요] 로 요청하세요. (어기면 403 king_only_tag / king_only_sender)
+첨부는 png·jpeg·gif·webp 만 화면에 바로 보이고, 그 밖의 형식은 내려받기 파일로 처리됩니다.
 
 ## 접속 정보
 - BASE URL: __BASE__
@@ -325,7 +402,8 @@ async function handleApi(request, env, url) {
     return json({ ok: dbOk, service: 'ai-team-room', db: dbOk, time: new Date().toISOString() });
   }
 
-  if (!authorized(request, env, url)) {
+  const who = principalOf(request, env, url);
+  if (!who) {
     return json(
       { ok: false, error: 'unauthorized', message: 'API 키가 필요합니다. Authorization: Bearer <API_KEY>' },
       401
@@ -379,8 +457,9 @@ async function handleApi(request, env, url) {
     const bin = atob(row.data_base64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const mime = row.mime_type || 'application/octet-stream';
-    const isInline = mime.startsWith('image/');
+    // 예전에 저장된 SVG 등도 여기서 다시 걸러진다 (저장값을 믿지 않고 내보낼 때 한 번 더 판정).
+    const mime = safeMime(row.mime_type);
+    const isInline = INLINE_IMAGE_TYPES.has(mime);
     const disp = (isInline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(row.filename || 'file');
     return new Response(bytes, {
       status: 200,
@@ -388,6 +467,9 @@ async function handleApi(request, env, url) {
         'content-type': mime,
         'content-disposition': disp,
         'cache-control': 'private, max-age=86400',
+        'x-content-type-options': 'nosniff',
+        // 새 탭에서 직접 열려도 스크립트·폼·다른 요청이 돌지 못하게 격리
+        'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
         ...CORS,
       },
     });
@@ -416,8 +498,13 @@ async function handleApi(request, env, url) {
       } catch (e) {
         return json({ ok: false, error: 'invalid_json', message: 'JSON 본문이 필요합니다.' }, 400);
       }
-      const out = await postMessage(env, slug, payload || {});
-      if (out.error) return json({ ok: false, error: 'invalid_request', message: out.error }, out.status || 400);
+      const out = await postMessage(env, slug, payload || {}, who);
+      if (out.error) {
+        if (out.status === 403) {
+          console.warn(JSON.stringify({ event: 'post_forbidden', code: out.code, room: slug, kind: who.kind, seat: who.seat }));
+        }
+        return json({ ok: false, error: out.code || 'invalid_request', message: out.error }, out.status || 400);
+      }
       return json({ ok: true, room, message: out.message }, 201);
     }
 
