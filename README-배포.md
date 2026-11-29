@@ -46,19 +46,19 @@ openssl rand -hex 24   # API_KEY  — AI 좌석들이 API 호출할 때 쓰는 �
 openssl rand -hex 24   # 좌석마다 하나씩
 ```
 
-Secret `SEAT_KEYS` 값 (JSON 한 줄, 16자 이상 값만 인정, `왕` 은 넣을 수 없음):
+Secret `SEAT_KEYS` 값 (JSON 한 줄, 16자 이상 값만 인정, 사람 이름(CEO·CBO·왕…)은 인정 안 됨):
 
 ```json
-{"도승지":"<키1>","영의정":"<키2>","우의정":"<키3>"}
+{"미니":"<키1>","영의정":"<키2>","우의정":"<키3>"}
 ```
 
 ### 권한 규칙 (서버가 강제)
 
-| 열쇠 | 누구 | `왕` 이름 | `[승인]`·`[결정]` |
+| 열쇠 | 누구 | 사람 이름(CEO·CBO·왕·대표님…) | `[승인]` |
 |---|---|---|---|
-| `ROOM_KEY` | 왕(화면) | ✅ | ✅ |
-| `SEAT_KEYS` 의 키 | 그 좌석(이름 고정) | ❌ | ❌ |
-| `API_KEY` | 공용 AI | ❌ | ❌ |
+| `ROOM_KEY` | CEO(화면) | ✅ | ✅ |
+| `SEAT_KEYS` 의 키 | 그 자리(이름 고정) | ❌ | ❌ (`[결정]`은 초안으로 가능) |
+| `API_KEY` | 공용 AI | ❌ | ❌ (`[결정]`은 초안으로 가능) |
 
 - 어기면 `403 king_only_sender` / `403 king_only_tag`. AI 는 `[컨펌필요]` 로 요청한다.
 - `ROOM_KEY` 와 `API_KEY` 를 같은 값으로 두면 왕을 구분할 수 없어 **왕도 승인할 수 없게 된다.** 반드시 다른 값.
@@ -173,6 +173,11 @@ npx wrangler pages deployment tail --project-name ai-team-room
 ### 8-8. 링크로 바로 입장
 - 예전 `주소?key=…` 링크는 막혔다(서버 기록에 남기 때문). 대신 `주소/#key=…&room=court` 를 쓴다. `#` 뒤는 서버로 전송되지 않는다.
 
-### 8-9. 자동 순찰 봇 (켜기로 결정 — 배포는 승인 후)
-- `examples/kiki-worker` — 하루 상한 `MAX_CALLS_PER_DAY = "40"`, 처음엔 `DRY_RUN = "true"`(글 안 올림)로 배포해 로그만 확인.
-- OpenAI·Anthropic API 키가 필요하고 호출마다 비용이 든다 → approve 방 `[컨펌필요]` 후 진행.
+### 8-9. 순찰 — 대사헌이 맡는다 (2026-11-29 결정)
+- `examples/kiki-worker`(유료 API 봇)는 **쓰지 않는다.** 규칙 원본의 절대 규칙 C-NO-PAID-API(유료 API 키를 만들지 않는다)와 부딪친다.
+- 회의실 순찰은 personal-business-os 의 대사헌(로컬 올라마 120B 원문 대조 → 다른 회사 엔진 교차검수)이 맡는다. 연결은 다음 작업.
+
+### 8-10. 규칙(좌석·호칭·말머리·승인 경계)을 바꿀 때
+- 원본은 personal-business-os `ops/ontology/`. 이 저장소의 `registry.generated.js` 는 **손으로 고치지 않는다.**
+- personal-business-os 에서: `python3 tools/ontology.py check` → `python3 tools/export_court_config.py --out ../ai-team-room/registry.generated.js` → 이 저장소에 커밋 → PR → 승인 → 배포.
+- `SEAT_KEYS` 의 이름은 자리 이름·별칭·id 아무거나 된다(예: `"도승지"` = `"미니"` = `"mini"`). 사람 이름(CEO·CBO·왕…)은 신하 열쇠로 등록해도 인정되지 않는다.

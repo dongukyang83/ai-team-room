@@ -33,3 +33,5 @@ config.js
 scripts
 backups
 .github
+
+registry.generated.js

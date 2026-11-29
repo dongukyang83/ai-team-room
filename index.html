@@ -266,7 +266,7 @@
   "use strict";
   /* 좌석 목록의 원본은 config.js — 로그인 뒤 /api/config 로 받아 채운다. 그 전엔 왕만. */
   var SENDERS = [
-    {name:'왕', emoji:'👑', role:'방향 · 최종 승인'}
+    {name:'CEO', emoji:'👑', role:'방향 · 판단 · 최종 승인'}
   ];
   var CONFIG = null;
   /* 저장된 보내는 사람이 목록에 없으면 첫 번째(왕)로 되돌린다 */
@@ -278,7 +278,7 @@
   var state = {
     key: localStorage.getItem('ai_team_room_key') || '',
     // 좌석 목록은 로그인 뒤 /api/config 로 받으므로, 저장된 값은 그때(loadConfig) 검사한다.
-    sender: localStorage.getItem('ai_team_room_sender') || '왕',
+    sender: localStorage.getItem('ai_team_room_sender') || 'CEO',
     room: localStorage.getItem('ai_team_room_room') || 'court',
     rooms: [],
     messages: [],

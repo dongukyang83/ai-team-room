@@ -1,56 +1,88 @@
 /**
- * 어전회의 AI 사무실 — 규칙의 원본 (원칙-지침.md 5부 · 영상 제15~17장)
+ * 어전회의 AI 사무실 — 규칙 설정 (원칙-지침.md 5부 · 영상 제15~17장)
  *
- * 좌석·말머리·방별 허용 말머리·승인 경계를 "이 파일 한 곳"에만 적는다.
- *   - 서버(_worker.js)가 이 파일을 import 해서 검사에 쓴다.
- *   - 화면(index.html)은 로그인 뒤 GET /api/config 로 같은 내용을 받아 쓴다.
- *   - 방 자체(이름·설명·순서)는 D1 rooms 테이블이 기준이다(schema.sql).
- * 좌석이나 규칙을 바꾸려면 이 파일만 고치고 다시 배포하면 된다.
- * (이 파일은 .assetsignore 에 있어 주소로 직접 열리지 않는다.)
+ * 규칙의 원본은 personal-business-os 저장소의 규칙 레지스트리(ops/ontology/*.yaml) 한곳이다.
+ *   - 이름·별칭·말머리·방별 말머리·CEO 전용 말머리·승인 경계 → registry.generated.js (자동 생성, 손으로 고치지 않음)
+ *     다시 만들기: personal-business-os 에서
+ *       python3 tools/export_court_config.py --out ../ai-team-room/registry.generated.js
+ *   - 이 파일은 화면 꾸밈(이모지·색·한 줄 역할)과, 레지스트리를 서버가 쓰기 좋은 모양으로 바꾸는 일만 한다.
+ * 서버(_worker.js)가 import 하고, 화면(index.html)은 로그인 뒤 GET /api/config 로 받는다.
+ * (이 파일과 registry.generated.js 는 공개 주소로 열리지 않는다 — _worker.js 공개 허용 목록)
  */
+import { REGISTRY } from './registry.generated.js';
 
-// 왕 = 사람. ROOM_KEY 로 들어온 요청만 이 이름을 쓸 수 있다.
-export const KING = '왕';
-
-// 좌석(참여자). 목록에 없는 이름은 '참여자' 배지로 표시된다.
-export const SEATS = {
-  '왕':     { role: '방향 · 최종 승인 (동욱 님)',          color: '#ff6fa5', emoji: '👑' },
-  '도승지': { role: '접수 · 배정 · 중계 (피클)',            color: '#7bd88f', emoji: '📜' },
-  '영의정': { role: '기획 · 전략 · 결정문 (챗GPT)',         color: '#d9a7ff', emoji: '🏛' },
-  '좌의정': { role: '운영 · WBS · 일정 (클로드)',           color: '#60a5fa', emoji: '📋' },
-  '우의정': { role: '기술 · 코드 · 연구 (클로드)',          color: '#ffa94d', emoji: '⚙️' },
-  '대사헌': { role: '교차검수 · 반대논리 (로컬120B→타사)',  color: '#c7d2fe', emoji: '🎩' },
-  '예조':   { role: '브랜드 · 카피 · 콘텐츠 (제미나이)',    color: '#a3e635', emoji: '🎨' },
-  '호조':   { role: '예산 · 단가 · 증빙 (클로드)',          color: '#5ed6a8', emoji: '💰' },
+// ---------- 화면 꾸밈 (규칙 아님) — 키는 레지스트리 id ----------
+// 엔진(클로드·챗GPT…)은 PM 이 일마다 고르므로 역할 문구에 적지 않는다 (COURT.md 2장).
+const LOOK = {
+  king:         { emoji: '👑', color: '#ff6fa5', role: '방향 · 판단 · 최종 승인' },
+  cbo:          { emoji: '🌸', color: '#f9a8d4', role: '브랜드 총괄 · 브랜드 결과물 검수' },
+  mini:         { emoji: '📜', color: '#7bd88f', role: '도승지 · 접수 · 배정 · 전달 · 보고' },
+  yeonguijeong: { emoji: '🏛', color: '#d9a7ff', role: '총괄 · 우선순위 · 결정문 초안' },
+  jwauijeong:   { emoji: '📋', color: '#60a5fa', role: '일감 분배 · 완료 조건 · 일정' },
+  uuijeong:     { emoji: '🔎', color: '#ffa94d', role: '대외 문서 · 정부과제 최종 검토' },
+  daesasheon:   { emoji: '🎩', color: '#c7d2fe', role: '감찰 · 원문 대조 · 교차검수 · 반대 논리' },
+  hojo:         { emoji: '💰', color: '#5ed6a8', role: '예산 · 정산 · 단가 · 증빙' },
+  yejo:         { emoji: '🎨', color: '#a3e635', role: '홍보 · 조사 · 콘텐츠 · 카피' },
+  gongjo:       { emoji: '🛠', color: '#fbbf24', role: '제작 · 코드 · 문서 · 그림 · 영상' },
+  byeongjo:     { emoji: '🛡', color: '#94a3b8', role: '보안 · 감시 · 비밀값 점검' },
+  hyeongjo:     { emoji: '⚖️', color: '#fca5a5', role: '세무 · 노무 · 법무 · 특허' },
+  pm_mongsim:   { emoji: '🥐', color: '#fdba74', role: '몽심 프로젝트 PM' },
+  pm_azq:       { emoji: '🧭', color: '#67e8f9', role: 'AZQ 프로젝트 PM' },
+  pm_aibiome:   { emoji: '🌱', color: '#86efac', role: 'AIBIOME 프로젝트 PM' },
+  pm_gov:       { emoji: '🏢', color: '#a5b4fc', role: '정부과제실 PM' },
 };
 
-// 말머리 전체 목록 (메시지 첫머리에 하나)
-export const TAGS = ['[안건]', '[판단]', '[반대]', '[검증]', '[결정]', '[완료]', '[막힘]', '[컨펌필요]', '[승인]'];
+// ---------- 레지스트리 → 서버용 ----------
+const ALL = [...REGISTRY.people, ...REGISTRY.seats]; // 사람(CEO·CBO) 먼저, 그다음 신하
 
-// 왕만 쓸 수 있는 말머리
-export const KING_ONLY_TAGS = ['[승인]', '[결정]'];
+// 화면에 보이는 이름(label). 신하에 persona(사람 이름)가 있으면 "(이름)"을 역할에 붙인다.
+export const KING = REGISTRY.king.label; // 'CEO'
+export const SEATS = Object.fromEntries(
+  ALL.map((x) => {
+    const look = LOOK[x.id] || { emoji: x.label.slice(0, 1), color: '#8fb8ff', role: x.org || '참여자' };
+    const role = look.role + (x.persona ? ` (${x.persona})` : '');
+    return [x.label, { id: x.id, role, color: look.color, emoji: look.emoji, human: !!x.human }];
+  })
+);
 
-// 방별 허용 말머리 (원칙 3 · 유한 상태 기계)
-//   - 말머리로 시작하는 글은 그 방에서 허용된 말머리여야 한다.
-//   - 말머리 없는 일반 글(인사·자동 순찰 보고 등)은 막지 않는다.
-//   - 여기에 없는 방은 검사하지 않는다.
-export const ROOM_TAGS = {
-  court:   ['[안건]', '[판단]', '[반대]', '[검증]', '[결정]'],
-  ops:     ['[완료]', '[막힘]'],
-  approve: ['[컨펌필요]', '[승인]'],
-};
+// 별칭 → 화면 이름. 예: '왕'·'대표님' → 'CEO', '도승지' → '미니', '채온유' → '몽심 PM'
+const ALIAS = new Map();
+for (const x of ALL) {
+  for (const w of [x.label, x.id, ...(x.aliases || [])]) ALIAS.set(normName(w), x.label);
+}
 
-// court 방 한 안건의 최대 턴 수 (규약 안내용 — 서버가 세지는 않음)
+// 이름 비교용 정리: 보이지 않는 문자 제거, 유니코드 정규화(NFC), 공백 없애기, 소문자
+export function normName(s) {
+  return String(s == null ? '' : s)
+    .normalize('NFKC')
+    .replace(/[­᠎​-‏‪-‮⁠-⁯﻿]/g, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+// 보낸 이름을 화면 이름으로 바꾼다. 목록에 없으면 null.
+export function resolveName(name) {
+  return ALIAS.get(normName(name)) || null;
+}
+
+// 사람(CEO·CBO) 이름인가 — 사람 열쇠(ROOM_KEY)로만 쓸 수 있다 (C-KING-SEAL)
+export function isHumanName(name) {
+  const label = resolveName(name);
+  return !!(label && SEATS[label] && SEATS[label].human);
+}
+
+// 말머리
+export const TAGS = REGISTRY.tags;
+export const KING_ONLY_TAGS = REGISTRY.king_only_tags; // ['[승인]'] — 신하의 [결정]은 초안
+export const ROOM_TAGS = REGISTRY.room_tags;
+
+// court 한 안건의 최대 턴 수 (COURT.md 3장 7조 — 안내용, 서버가 세지는 않음)
 export const COURT_MAX_TURNS = 6;
 
-// 왕의 [승인] 없이 하면 안 되는 일 (원칙 10 · 승인 경계)
-// approve 방에서 [컨펌필요] → 왕 [승인] 을 거쳐야 한다.
-export const APPROVAL_REQUIRED = [
-  '결제·지출',
-  '삭제 (데이터·파일·저장소)',
-  '운영 배포 (main 병합 포함)',
-  '외부 발송 (메일·SNS·고객 연락)',
-  '열쇠 교체',
-  '권한 변경 (좌석 추가·열쇠 발급)',
-  '비용 큰 AI 작업 (하루 상한 초과 호출 등)',
-];
+// 승인 경계 (actions.yaml 의 approval always·forbidden)
+export const APPROVAL_REQUIRED = REGISTRY.guarded_actions.map(
+  (a) => `${a.label} — ${a.approval === 'forbidden' ? 'AI 실행 금지, CEO 직접' : 'approve 방 [컨펌필요] → CEO [승인]'}`
+);
+
+export const RULES = REGISTRY.rules;
+export const REGISTRY_UPDATED = REGISTRY.registry_updated;

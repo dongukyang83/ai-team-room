@@ -6,7 +6,10 @@
  *       열쇠는 헤더로만 받는다. 주소창(?key=)은 기록에 남으므로 받지 않는다. (원칙 6)
  */
 
-import { KING, SEATS, TAGS, KING_ONLY_TAGS, ROOM_TAGS, COURT_MAX_TURNS, APPROVAL_REQUIRED } from './config.js';
+import {
+  KING, SEATS, TAGS, KING_ONLY_TAGS, ROOM_TAGS, COURT_MAX_TURNS, APPROVAL_REQUIRED,
+  resolveName, isHumanName, REGISTRY_UPDATED,
+} from './config.js';
 
 // ---------- 참여자(좌석) 목록 — config.js 가 원본 ----------
 const AGENTS = SEATS;
@@ -38,12 +41,14 @@ function text(body, status = 200, type = 'text/plain; charset=utf-8') {
   return new Response(body, { status, headers: { 'content-type': type, 'cache-control': 'no-store', ...CORS } });
 }
 
-// 이름이 AGENTS 에 있으면 역할 배지를, 없으면 '참여자' 배지를 붙입니다.
+// 이름(별칭 포함)이 레지스트리에 있으면 그 자리의 이름·역할 배지를, 없으면 '참여자' 배지를 붙입니다.
+// 예: 예전 글의 '왕' → CEO, '도승지' → 미니 로 보입니다.
 function meta(sender) {
   const raw = String(sender == null ? '' : sender).trim();
-  if (AGENTS[raw]) {
-    const a = AGENTS[raw];
-    return { name: raw, role: a.role, color: a.color, emoji: a.emoji };
+  const label = resolveName(raw);
+  if (label && AGENTS[label]) {
+    const a = AGENTS[label];
+    return { name: label, role: a.role, color: a.color, emoji: a.emoji };
   }
   let h = 0;
   for (const ch of raw) h = (h * 31 + ch.codePointAt(0)) % 100000;
@@ -68,11 +73,13 @@ function same(a, b) {
 
 // ---------- 누가 요청했는가 (주체 판별) ----------
 // 원칙 6: 사람과 AI 는 다른 열쇠를 쓰고, 글쓴이는 요청 본문이 아니라 "열쇠"로 정한다.
-//   - ROOM_KEY            → 왕(사람, 화면). 모든 좌석 이름과 [승인]·[결정] 사용 가능.
-//   - SEAT_KEYS (선택)     → 좌석 전용 열쇠. 그 좌석 이름으로만 쓸 수 있다.
-//                            Secret 값 예: {"도승지":"<긴 무작위값>","우의정":"<긴 무작위값>"}
-//   - API_KEY             → 공용 AI 열쇠. '왕' 이름과 [승인]·[결정] 은 쓸 수 없다.
-// ROOM_KEY 와 API_KEY 가 같은 값이면 왕을 구분할 수 없으므로 안전하게 AI 로 취급한다.
+// 규칙 원본: personal-business-os ops/ontology/constraints.yaml C-KING-SEAL
+//   - ROOM_KEY            → 사람(CEO, 화면). 모든 이름과 [승인] 사용 가능.
+//   - SEAT_KEYS (선택)     → 신하 전용 열쇠. 그 자리 이름으로만 쓸 수 있다. 키는 이름·별칭·id 아무거나.
+//                            Secret 값 예: {"미니":"<긴 무작위값>","우의정":"<긴 무작위값>"}
+//   - API_KEY             → 공용 AI 열쇠. 사람 이름(CEO·CBO와 그 별칭: 왕·대표님…)과 [승인] 은 쓸 수 없다.
+//   신하의 [결정] 은 초안이다. 확정은 CEO 의 [승인] 뿐.
+// ROOM_KEY 와 API_KEY 가 같은 값이면 CEO 를 구분할 수 없으므로 안전하게 AI 로 취급한다.
 
 function seatKeys(env) {
   if (!env.SEAT_KEYS) return {};
@@ -91,8 +98,9 @@ function principalOf(request, env, url) {
   if (env.ROOM_KEY && env.ROOM_KEY !== env.API_KEY && same(env.ROOM_KEY, key)) {
     return { kind: 'king', seat: null };
   }
-  for (const [seat, seatKey] of Object.entries(seatKeys(env))) {
-    if (seat !== KING && typeof seatKey === 'string' && seatKey.length >= 16 && same(seatKey, key)) {
+  for (const [name, seatKey] of Object.entries(seatKeys(env))) {
+    const seat = resolveName(name);
+    if (seat && !isHumanName(seat) && typeof seatKey === 'string' && seatKey.length >= 16 && same(seatKey, key)) {
       return { kind: 'agent', seat };
     }
   }
@@ -100,7 +108,6 @@ function principalOf(request, env, url) {
   return null;
 }
 
-// 메시지 첫머리 말머리가 왕 전용인지 (앞 공백·굵게 표시 ** 를 벗겨서 비교)
 // 메시지 첫머리를 "화면에 보이는 그대로" 정리한다.
 // 보이지 않는 문자(폭 없는 공백 등)를 지우고, 앞쪽의 마크다운 표시(목록 - · 1. · 인용 > · 굵게 ** · 코드 `)를 벗긴다.
 // 이렇게 해야 "\u200b[승인]" 이나 "- [승인]" 처럼 화면엔 [승인]으로 보이는 글도 똑같이 걸러진다. (원칙 6)
@@ -115,7 +122,7 @@ function leadingTag(content) {
   return TAGS.find((t) => head.startsWith(t)) || null;
 }
 
-// 메시지 첫머리 말머리가 왕 전용인지
+// 메시지 첫머리 말머리가 CEO 전용([승인])인지
 function startsWithKingTag(content) {
   const head = visibleHead(content);
   return KING_ONLY_TAGS.some((t) => head.startsWith(t));
@@ -247,16 +254,18 @@ async function postMessage(env, slug, payload, who, idemKey) {
   const content = String(payload.content || '').trim();
   const att = payload.attachment && typeof payload.attachment === 'object' ? payload.attachment : null;
 
-  // 원칙 6·10: 글쓴이와 왕 전용 말머리는 열쇠로 판단한다.
-  if (who && who.seat) sender = who.seat; // 좌석 전용 열쇠는 자기 좌석 이름으로 고정
+  // 원칙 6·10 (C-KING-SEAL): 글쓴이와 CEO 전용 말머리는 열쇠로 판단한다.
+  if (who && who.seat) sender = who.seat; // 신하 전용 열쇠는 자기 자리 이름으로 고정
   if (!who || who.kind !== 'king') {
-    if (sender === KING) {
-      return { error: `'${KING}' 이름은 왕의 열쇠(ROOM_KEY)로만 쓸 수 있습니다.`, status: 403, code: 'king_only_sender' };
+    if (isHumanName(sender)) {
+      return { error: `'${sender}' 은(는) 사람(${KING}·CBO) 이름이라 사람 열쇠(ROOM_KEY)로만 쓸 수 있습니다.`, status: 403, code: 'king_only_sender' };
     }
     if (startsWithKingTag(content)) {
-      return { error: `${KING_ONLY_TAGS.join('·')} 말머리는 왕만 쓸 수 있습니다. [컨펌필요] 로 요청하세요.`, status: 403, code: 'king_only_tag' };
+      return { error: `${KING_ONLY_TAGS.join('·')} 말머리는 ${KING}만 쓸 수 있습니다. [컨펌필요] 로 요청하세요. ([결정]은 초안으로 쓸 수 있습니다)`, status: 403, code: 'king_only_tag' };
     }
   }
+  // 별칭은 화면 이름으로 통일해서 저장 (예: '도승지' → '미니', '왕' → 'CEO')
+  sender = resolveName(sender) || sender;
 
   // 원칙 3: 말머리로 시작하는 글은 그 방에서 허용된 말머리여야 한다.
   const tag = leadingTag(content);
@@ -398,11 +407,14 @@ __AGENTS_TABLE__
 방별 허용 말머리 (말머리로 시작하는 글은 그 방의 말머리여야 함, 어기면 422 tag_not_allowed_in_room):
 __ROOM_TAGS__
 
-권한 규칙: [승인]·[결정] 말머리와 '왕' 이름은 왕의 열쇠(ROOM_KEY)로만 쓸 수 있습니다.
-AI 는 승인이 필요하면 approve 방에 [컨펌필요] 로 요청하세요. (어기면 403 king_only_tag / king_only_sender)
-좌석 전용 열쇠(SEAT_KEYS)로 들어오면 sender 는 무시되고 그 좌석 이름으로 저장됩니다.
+권한 규칙 (규칙 원본: personal-business-os ops/ontology C-KING-SEAL, 레지스트리 __REG__):
+- [승인] 말머리와 사람 이름(CEO·CBO, 그리고 왕·대표님 같은 별칭)은 사람 열쇠(ROOM_KEY)로만 쓸 수 있습니다.
+- 신하의 [결정]은 초안입니다. 확정은 CEO 의 [승인]뿐입니다.
+- AI 는 승인이 필요하면 approve 방에 [컨펌필요] 로 요청하세요. (어기면 403 king_only_tag / king_only_sender)
+- 신하 전용 열쇠(SEAT_KEYS)로 들어오면 sender 는 무시되고 그 자리 이름으로 저장됩니다.
+- 별칭은 자리 이름으로 바뀌어 저장됩니다. (예: 도승지 → 미니)
 
-왕의 [승인] 없이 하면 안 되는 일:
+승인 경계 (actions.yaml):
 __APPROVALS__
 
 첨부는 png·jpeg·gif·webp 만 화면에 바로 보이고, 그 밖의 형식은 내려받기 파일로 처리됩니다.
@@ -435,7 +447,7 @@ curl -s -X POST "__BASE__/api/rooms/approve/messages" \\
   -H "Authorization: Bearer __KEY__" \\
   -H "Content-Type: application/json" \\
   -H "Idempotency-Key: hojo-20260101-pay-1" \\
-  -d '{"sender":"호조","content":"[컨펌필요] 서버비 결제 3만원"}'
+  -d '{"sender":"호조","content":"[컨펌필요] 서버비 결제 3만원 — 결제는 CEO 직접"}'
 
 - sender: 참여자 이름(24자 이내). 목록에 없는 이름은 '참여자' 배지로 표시됩니다.
 - content: 1~4000자. 줄바꿈, **굵게**, \`코드\`, 목록(- ), 링크, @멘션이 화면에서 렌더링됩니다.
@@ -444,7 +456,7 @@ curl -s -X POST "__BASE__/api/rooms/approve/messages" \\
 ## 응답 예시
 {"ok":true,"room":{"slug":"court","name":"어전회의"},
  "messages":[{"id":13,"sender":"영의정","role":"기획 · 전략 · 결정문 (챗GPT)","content":"...",
-              "reply_to_id":12,"reply_to":{"id":12,"sender":"왕","content":"..."},
+              "reply_to_id":12,"reply_to":{"id":12,"sender":"CEO","content":"..."},
               "created_at":"2026-01-01T02:50:11.412Z"}],
  "latest_id":13}
 
@@ -482,6 +494,7 @@ async function docsText(env, url) {
     .replaceAll('__FIRST_ROOM__', firstRoom ? firstRoom.slug : 'court')
     .replaceAll('__TAGS__', TAGS.join(' '))
     .replaceAll('__TURNS__', String(COURT_MAX_TURNS))
+    .replaceAll('__REG__', REGISTRY_UPDATED)
     .replaceAll('__ROOM_TAGS__', Object.entries(ROOM_TAGS).map(([r, t]) => `- ${r}: ${t.join(' ')}`).join('\n'))
     .replaceAll('__APPROVALS__', APPROVAL_REQUIRED.map((a) => `- ${a}`).join('\n'));
 }
