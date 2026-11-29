@@ -1,0 +1,34 @@
+{
+  "name": "기본 · 말하는 본편",
+  "fps": 30,
+  "cut": {
+    "silence_db": -35,
+    "min_silence": 0.5,
+    "pad": 0.15,
+    "merge_gap": 0.25,
+    "remove_fillers": true
+  },
+  "zoom": {
+    "jump_cut_alt": 1.08,
+    "emphasis": 1.18,
+    "emphasis_per_min": 1.5
+  },
+  "subtitle": {
+    "font": "Pretendard",
+    "fonts_dir": "",
+    "size": 0.055,
+    "color": "#FFFFFF",
+    "outline_color": "#000000",
+    "outline": 0.004,
+    "margin_bottom": 0.07,
+    "max_chars": 18,
+    "emphasis_color": "#FFE14D",
+    "emphasis_scale": 1.15
+  },
+  "audio": {
+    "target_lufs": -14,
+    "bgm": "",
+    "bgm_db": -22
+  },
+  "measured": {}
+}
