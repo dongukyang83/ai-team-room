@@ -18,7 +18,7 @@ const PALETTE = ['#ff5c8a', '#6fc3ff', '#f0b070', '#a78bfa', '#5ed6a8', '#ffd166
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Room-Key',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Room-Key, Idempotency-Key',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -101,13 +101,23 @@ function principalOf(request, env, url) {
 }
 
 // 메시지 첫머리 말머리가 왕 전용인지 (앞 공백·굵게 표시 ** 를 벗겨서 비교)
+// 메시지 첫머리를 "화면에 보이는 그대로" 정리한다.
+// 보이지 않는 문자(폭 없는 공백 등)를 지우고, 앞쪽의 마크다운 표시(목록 - · 1. · 인용 > · 굵게 ** · 코드 `)를 벗긴다.
+// 이렇게 해야 "\u200b[승인]" 이나 "- [승인]" 처럼 화면엔 [승인]으로 보이는 글도 똑같이 걸러진다. (원칙 6)
+function visibleHead(content) {
+  return String(content || '')
+    .replace(/[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+    .replace(/^(?:\s|[*_`>#~+\-]|\d+[.)])+/, '');
+}
+
 function leadingTag(content) {
-  const head = String(content || '').trimStart().replace(/^\*+\s*/, '');
+  const head = visibleHead(content);
   return TAGS.find((t) => head.startsWith(t)) || null;
 }
 
+// 메시지 첫머리 말머리가 왕 전용인지
 function startsWithKingTag(content) {
-  const head = String(content || '').trimStart().replace(/^\*+\s*/, '');
+  const head = visibleHead(content);
   return KING_ONLY_TAGS.some((t) => head.startsWith(t));
 }
 
@@ -259,24 +269,13 @@ async function postMessage(env, slug, payload, who, idemKey) {
     };
   }
 
-  // 원칙 5: 같은 요청이 두 번 와도 한 번만 저장 (Idempotency-Key)
-  const idem = idemKey;
-  if (idem) {
-    const prev = await env.DB.prepare('select message_id from idempotency where idem_key = ? and room_slug = ?')
-      .bind(idem, slug)
-      .first();
-    if (prev) {
-      const prevMsg = await loadMessage(env, prev.message_id, slug);
-      if (prevMsg) return { message: prevMsg, duplicate: true };
-    }
-  }
-
   if (!sender) return { error: 'sender 가 필요합니다.', status: 400 };
   if (!content && !att) return { error: 'content 또는 attachment 가 필요합니다.', status: 400 };
   if (content.length > 4000) return { error: 'content 는 4000자까지 가능합니다.', status: 400 };
   if (sender.length > 24) return { error: 'sender 가 너무 깁니다.', status: 400 };
 
-  let attachmentId = null;
+  // 첨부 검사는 저장 전에 모두 끝낸다 (중간에 실패해도 반쯤 저장된 상태가 남지 않게).
+  let attRow = null;
   if (att) {
     const filename = String(att.filename || 'file').trim().slice(0, 180) || 'file';
     const mimeType = safeMime(att.mime_type);
@@ -286,42 +285,75 @@ async function postMessage(env, slug, payload, who, idemKey) {
     if (!b64) return { error: 'attachment.data_base64 가 필요합니다.', status: 400 };
     if (b64.length > 980000) return { error: '첨부 파일은 약 700KB 이하만 가능합니다.', status: 413 };
     const size = Math.floor((b64.length * 3) / 4) - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
-    const attRes = await env.DB.prepare(
-      `insert into attachments (room_slug, filename, mime_type, size, data_base64, created_at)
-       values (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
-    )
-      .bind(slug, filename, mimeType, Math.max(0, size), b64)
-      .run();
-    attachmentId = attRes.meta && attRes.meta.last_row_id;
+    attRow = { filename, mimeType, size: Math.max(0, size), b64 };
   }
 
-  let replyTo = null;
-  const rt = payload.reply_to_id ?? payload.reply_to;
-  if (rt !== null && rt !== undefined && rt !== '') {
-    const n = parseInt(rt, 10);
-    if (Number.isFinite(n) && n > 0) {
-      const parent = await env.DB.prepare('select id from messages where room_slug = ? and id = ?').bind(slug, n).first();
-      if (parent) replyTo = n;
+  // 원칙 5: 같은 요청이 두 번 와도 한 번만 저장 (Idempotency-Key)
+  // 먼저 키를 "예약"(message_id 0)하고, 예약에 성공한 요청만 저장한다. 동시에 온 두 요청도 하나만 통과.
+  const idem = idemKey;
+  if (idem) {
+    const reserve = await env.DB.prepare(
+      `insert or ignore into idempotency (idem_key, room_slug, message_id, created_at)
+       values (?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
+    )
+      .bind(idem, slug)
+      .run();
+    if (!(reserve.meta && reserve.meta.changes)) {
+      const prev = await env.DB.prepare('select message_id from idempotency where idem_key = ? and room_slug = ?')
+        .bind(idem, slug)
+        .first();
+      const prevMsg = prev && prev.message_id ? await loadMessage(env, prev.message_id, slug) : null;
+      if (prevMsg) return { message: prevMsg, duplicate: true };
+      return { error: '같은 중복 방지 키의 요청이 아직 처리 중입니다. 잠시 후 다시 확인하세요.', status: 409, code: 'idempotency_in_progress' };
     }
   }
 
-  const res = await env.DB.prepare(
-    `insert into messages (room_slug, sender, content, reply_to_id, attachment_id, created_at)
-     values (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
-  )
-    .bind(slug, sender, content, replyTo, attachmentId)
-    .run();
+  try {
+    let attachmentId = null;
+    if (attRow) {
+      const attRes = await env.DB.prepare(
+        `insert into attachments (room_slug, filename, mime_type, size, data_base64, created_at)
+         values (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
+      )
+        .bind(slug, attRow.filename, attRow.mimeType, attRow.size, attRow.b64)
+        .run();
+      attachmentId = attRes.meta && attRes.meta.last_row_id;
+    }
 
-  const id = res.meta && res.meta.last_row_id;
-  if (idem) {
-    await env.DB.prepare(
-      `insert or ignore into idempotency (idem_key, room_slug, message_id, created_at)
-       values (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
+    let replyTo = null;
+    const rt = payload.reply_to_id ?? payload.reply_to;
+    if (rt !== null && rt !== undefined && rt !== '') {
+      const n = parseInt(rt, 10);
+      if (Number.isFinite(n) && n > 0) {
+        const parent = await env.DB.prepare('select id from messages where room_slug = ? and id = ?').bind(slug, n).first();
+        if (parent) replyTo = n;
+      }
+    }
+
+    const res = await env.DB.prepare(
+      `insert into messages (room_slug, sender, content, reply_to_id, attachment_id, created_at)
+       values (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
     )
-      .bind(idem, slug, id)
+      .bind(slug, sender, content, replyTo, attachmentId)
       .run();
+
+    const id = res.meta && res.meta.last_row_id;
+    if (idem) {
+      await env.DB.prepare('update idempotency set message_id = ? where idem_key = ? and room_slug = ?')
+        .bind(id, idem, slug)
+        .run();
+    }
+    return { message: await loadMessage(env, id, slug), tag };
+  } catch (err) {
+    // 저장 중 실패하면 예약을 풀어서 같은 키로 다시 시도할 수 있게 한다.
+    if (idem) {
+      await env.DB.prepare('delete from idempotency where idem_key = ? and room_slug = ? and message_id = 0')
+        .bind(idem, slug)
+        .run()
+        .catch(() => {});
+    }
+    throw err;
   }
-  return { message: await loadMessage(env, id, slug), tag };
 }
 
 async function loadMessage(env, id, slug) {

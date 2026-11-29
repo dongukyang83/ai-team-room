@@ -277,7 +277,8 @@
   var POLL_MS = 4000;
   var state = {
     key: localStorage.getItem('ai_team_room_key') || '',
-    sender: normalizeSender(localStorage.getItem('ai_team_room_sender') || SENDERS[0].name),
+    // 좌석 목록은 로그인 뒤 /api/config 로 받으므로, 저장된 값은 그때(loadConfig) 검사한다.
+    sender: localStorage.getItem('ai_team_room_sender') || '왕',
     room: localStorage.getItem('ai_team_room_room') || 'court',
     rooms: [],
     messages: [],
@@ -427,6 +428,9 @@
     if (state.timer){ clearInterval(state.timer); state.timer = null; }
     localStorage.removeItem('ai_team_room_key');
     state.key = '';
+    // 불러온 첨부(blob 주소)도 지워서 나간 뒤엔 열리지 않게 한다.
+    Object.keys(blobCache).forEach(function(id){ blobCache[id].then(function(u){ URL.revokeObjectURL(u); }).catch(function(){}); });
+    blobCache = {};
     state.messages = []; state.lastId = 0;
     elMessages.innerHTML = '';
     elGateInput.value = '';
@@ -818,9 +822,8 @@
   if (urlRoom) state.room = urlRoom;
   var oldStyle = params.has('key') || params.has('passcode');
   if ((urlKey || oldStyle) && history.replaceState) history.replaceState({}, '', location.pathname);
-  if (oldStyle && !urlKey){
-    openGate('주소에 ?key= 를 붙이는 방식은 보안상 막았습니다. 비밀번호를 직접 입력하세요. (링크가 필요하면 #key= 를 쓰세요)');
-  } else if (urlKey){
+  var oldNotice = (oldStyle && !urlKey) ? '주소에 ?key= 를 붙이는 방식은 보안상 막았습니다. 비밀번호를 직접 입력하세요. (링크가 필요하면 #key= 를 쓰세요)' : '';
+  if (urlKey){
     tryKey(urlKey).then(function(ok){
       if (!ok) openGate('링크의 비밀번호가 맞지 않습니다.');
     }).catch(function(){ openGate('연결할 수 없습니다.'); });
@@ -829,11 +832,11 @@
       .then(function(r){ return r.json().catch(function(){ return {}; }); })
       .then(function(d){
         if (d && d.ok){ elGate.hidden = true; boot(); }
-        else openGate('');
+        else openGate(oldNotice);
       })
       .catch(function(){ openGate('연결할 수 없습니다.'); });
   } else {
-    openGate('');
+    openGate(oldNotice);
   }
   // 폰 홈 화면 설치(PWA)용 서비스 워커. 캐시는 하지 않는다(sw.js 참고).
   if ('serviceWorker' in navigator){

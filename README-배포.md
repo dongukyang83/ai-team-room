@@ -131,6 +131,8 @@ npx wrangler d1 execute ai-team-room --remote --file=schema.sql
 ```
 
 ### 8-2. 미리보기 배포로 먼저 확인 (원칙 7)
+> ⚠️ 배포는 반드시 `npx wrangler pages deploy` 로 한다. 서버 코드가 `config.js` 를 불러오는데, wrangler 가 배포할 때 하나로 묶어(번들) 준다. 대시보드에 폴더를 끌어다 놓는 방식은 묶어주지 않아 사이트 전체가 멈출 수 있다.
+
 ```bash
 npx wrangler pages deploy . --project-name ai-team-room --branch preview
 ```
