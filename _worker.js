@@ -72,7 +72,8 @@ function same(a, b) {
 function authorized(request, env, url) {
   const key = readKey(request, url);
   if (!key) return false;
-  const valid = [env.API_KEY, env.ROOM_KEY].filter(Boolean);
+  // PROXY_KEY: 비서실(pbos-dashboard)의 /court 서버 프록시 전용 키(COURT_KEY 와 같은 값). 브라우저에 내려가지 않는다.
+  const valid = [env.API_KEY, env.ROOM_KEY, env.PROXY_KEY].filter(Boolean);
   return valid.some((v) => same(v, key));
 }
 
